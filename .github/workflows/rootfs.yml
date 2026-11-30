@@ -1,0 +1,47 @@
+# Builds the ready-made Ubuntu 24.04 + geo Python environment (aarch64) that the
+# SEISBOX app and `SEISBOX_PREBUILT=1 install.sh` download instead of building on the phone.
+# Published as release "rootfs": seisbox-rootfs-aarch64.tar.xz (+ .sha256).
+name: rootfs
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ubuntu/**
+      - requirements*.txt
+      - .github/workflows/rootfs.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rootfs
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Ubuntu 24.04 + geo venv (ubuntu/setup.sh)
+        run: docker run --name sb -v "$PWD:/opt/seisbox:ro" ubuntu:24.04 bash /opt/seisbox/ubuntu/build-image.sh
+
+      - name: Export and compress
+        run: |
+          docker export sb | xz -T0 -6 > seisbox-rootfs-aarch64.tar.xz
+          sha256sum seisbox-rootfs-aarch64.tar.xz | cut -d' ' -f1 > seisbox-rootfs-aarch64.tar.xz.sha256
+          ls -lh seisbox-rootfs-aarch64.tar.xz*
+          size=$(stat -c %s seisbox-rootfs-aarch64.tar.xz)
+          [ "$size" -lt 2000000000 ] || { echo "image too big for one release asset"; exit 1; }
+
+      - name: Publish to release "rootfs"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view rootfs >/dev/null 2>&1 || gh release create rootfs --prerelease \
+            --title "SEISBOX Ubuntu image (aarch64)" \
+            --notes "Ready-made Ubuntu 24.04 + geo Python 3.12 environment, built from ubuntu/setup.sh by the rootfs workflow. Downloaded automatically by the SEISBOX app and by SEISBOX_PREBUILT=1 install.sh; you do not need to download it by hand."
+          gh release upload rootfs seisbox-rootfs-aarch64.tar.xz seisbox-rootfs-aarch64.tar.xz.sha256 --clobber
