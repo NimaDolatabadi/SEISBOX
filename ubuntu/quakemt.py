@@ -25,7 +25,7 @@ Output: text summary + beachballs in the terminal, and files in a folder named
 after the quake (or --name), under $SEISBOX_PROJECTS/mt/:
   published_mechanisms.png  published_summary.txt  published.json      (layer 1 run)
   inversion_mechanism.png   inversion_waveform_fits.png
-  inversion_summary.txt     inversion.json                             (--invert run)
+  inversion_summary.txt     inversion.json   inversion_report.pdf      (--invert run)
 and one line per run in $SEISBOX_PROJECTS/mt/index.csv.
 """
 import argparse
@@ -1133,6 +1133,27 @@ def append_index(mtdir, folder, ev, region, layer, best):
         f.write(",".join(row) + "\n")
 
 
+def make_report(outdir):
+    """PDF report of this run vs the published solutions (mtreport next to this script)."""
+    import importlib.machinery
+    import importlib.util
+    here = os.path.dirname(os.path.abspath(__file__))
+    for name in ("mtreport.py", "mtreport"):
+        path = os.path.join(here, name)
+        if os.path.isfile(path):
+            break
+    else:
+        return
+    try:
+        loader = importlib.machinery.SourceFileLoader("mtreport_mod", path)
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("mtreport_mod", loader))
+        loader.exec_module(mod)
+        pdf = mod.report_for_folder(outdir)
+        say(f"Report: {pdf}", "dim")
+    except Exception as e:
+        say(f"  PDF report failed: {e}", "warn")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--time", required=True, help="origin time (UTC, ISO)")
@@ -1166,6 +1187,8 @@ def main():
     p.add_argument("--name", default="", help="folder name under $SEISBOX_PROJECTS/mt "
                    "(default: date_time_magnitude_region)")
     p.add_argument("--outdir", default="", help="full output folder path (overrides --name)")
+    p.add_argument("--no-report", action="store_true",
+                   help="do not write inversion_report.pdf (made with mtreport after --invert)")
     p.add_argument("--no-terminal-plot", action="store_true", help=argparse.SUPPRESS)  # kept for old calls
     a = p.parse_args()
 
@@ -1269,6 +1292,8 @@ def main():
     sys.stdout = tee.stream
     with open(os.path.join(outdir, f"{layer}_summary.txt"), "w") as f:
         f.write(tee.text())
+    if a.invert and not a.no_report:
+        make_report(outdir)
     try:
         append_index(mtdir, os.path.basename(outdir.rstrip("/")), ev, a.region, layer,
                      mine or (sols[0] if sols else None))

@@ -392,11 +392,28 @@ mt/
     ├── inversion_mechanism.png                 ← F: own solution (red) next to USGS/GFZ (blue)
     ├── inversion_waveform_fits.png             ← F: data (black) vs synthetics (red), per station
     ├── inversion_summary.txt                   ← F: full log: stations, depth search, fit, Kagan angles
+    ├── inversion_report.pdf                    ← F: PDF report (see "PDF reports" below)
     └── inversion.json
 ```
 
 `f` and `i` write different files, so running both keeps both. On the command line, `--name` sets the
 folder name.
+
+**PDF reports (`mtreport`).** Every own inversion also writes `inversion_report.pdf` (turn it off with
+`quakemt --no-report`). Page 1 has the beachballs, a source-parameter table, the comparison with each
+published solution (Kagan angle, ΔMw, Δdepth, closest nodal planes, verdict, and whether the difference
+is inside the inversion's own 90 % uncertainty), P/T/B axes on a stereonet, fit quality and the
+VR-by-depth curve. Then the waveform fits and the full log. To compare several runs in one PDF:
+
+```bash
+mtreport /sdcard/termux/projects/mt/<folder>          # redo one folder's report
+mtreport DIR1 DIR2 -o compare.pdf                     # chosen runs, overview page first
+mtreport --all --since 2026-11-20 --inverted-only     # every run in mt/ → mt/mt_report_<date>.pdf
+```
+
+The overview page lists every run with its Kagan angle to the preferred published solution, and plots
+own vs published Mw and Kagan angle vs VR. Runs of the same quake (e.g. different `--band` or
+`--stations`) are compared pairwise.
 
 **Viewing images.** Images are never drawn in the terminal. After a run, press `o` (mechanism) or
 `w` (waveform fits) to open them in **Termux:X11** with zoom and pan. The same works for any image:
@@ -573,6 +590,7 @@ SEISBOX/
 ├── ubuntu/
 │   ├── setup.sh                # runs inside Ubuntu: apt + venv + pip + self-test
 │   ├── quakemt.py              # → /root/geo/bin/quakemt (focal mechanisms / MT inversion)
+│   ├── mtreport.py             # → /root/geo/bin/mtreport (PDF reports of inversions)
 │   ├── imgview.py              # → /root/geo/bin/imgview (X11 image window for seisview)
 │   ├── geo_rc                  # → /root/.geo_rc
 │   └── tplot.py                # → venv site-packages
@@ -584,6 +602,7 @@ SEISBOX/
 │       ├── seislive            # → $PREFIX/bin/seislive
 │       ├── Events              # → $PREFIX/bin/Events (+ events)
 │       ├── quakemt             # → $PREFIX/bin/quakemt (runs the geo tool below)
+│       ├── mtreport            # → $PREFIX/bin/mtreport (PDF reports, runs in geo)
 │       └── seisview            # → $PREFIX/bin/seisview (open images in Termux:X11)
 ├── docs/
 │   ├── media/                  # README images and GIFs

@@ -1,0 +1,11 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# mtreport: PDF report of quakemt inversion results and their comparison (runs in the geo env).
+#   mtreport /sdcard/termux/projects/mt/<folder>        -> <folder>/inversion_report.pdf
+#   mtreport --all [--since 2026-11-20] [-o file.pdf]   -> all runs, comparison overview first
+args=()
+for x in "$@"; do                      # relative paths: proot starts in /root, so make them absolute
+  if [ -e "$x" ] || [[ "$x" == *.pdf && "$x" != /* ]]; then x="$(readlink -f "$x")"; fi
+  args+=("$x")
+done
+exec proot-distro login ubuntu -- env SEISBOX_PROJECTS="${SEISBOX_PROJECTS:-/sdcard/termux/projects}" \
+  /root/geo/bin/mtreport "${args[@]}"
