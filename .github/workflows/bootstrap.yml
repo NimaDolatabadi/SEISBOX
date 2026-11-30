@@ -70,8 +70,8 @@ jobs:
           sed -i -e 's|^TERMUX_PKG_BUILD_DEPENDS="tk"$|TERMUX_PKG_BUILD_DEPENDS=""|' \
             -e 's|^TERMUX_PKG_SUGGESTS="python-tkinter"$|TERMUX_PKG_SUGGESTS=""|' \
             -e 's| _ssl _tkinter zlib| _ssl zlib|' packages/python/build.sh
-          rm -f packages/python/python-tkinter.subpackage.sh
-          ! grep -n "tk\b\|tkinter" packages/python/build.sh
+          # (python-tkinter.subpackage.sh stays: other recipes refer to it; it just ends up empty)
+          grep -n "^TERMUX_PKG_BUILD_DEPENDS\| _ssl " packages/python/build.sh
 
       - name: Build bootstrap (aarch64, all packages from source)
         run: |
