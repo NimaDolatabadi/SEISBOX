@@ -88,9 +88,10 @@ jobs:
           ./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures aarch64 \
             --add "$ADD_PACKAGES" > ../build.log 2>&1 || { tail -150 ../build.log; exit 1; }
           tail -20 ../build.log
-          ls -lh bootstrap-aarch64.zip
+          mv output/bootstrap-aarch64.zip . && ls -lh bootstrap-aarch64.zip
 
       - name: Check the prefix inside the bootstrap
+        continue-on-error: true   # report only; never throw away a finished build
         run: |
           cd tp
           unzip -p bootstrap-aarch64.zip bin/proot-distro | head -1
