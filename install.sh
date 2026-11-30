@@ -61,16 +61,36 @@ offer_apk() {   # package url label
   rm -f "$f"
 }
 
-[ -n "${PREFIX:-}" ] && [ -d /data/data/com.termux ] || { echo "Run this in Termux."; exit 1; }
+[ -n "${PREFIX:-}" ] && [ -d "$PREFIX/bin" ] || { echo "Run this in Termux (or the SEISBOX app)."; exit 1; }
+# app id of the app we run in: com.termux, or com.seisbox for the SEISBOX app
+APP_PKG="$(basename "$(dirname "$(dirname "$PREFIX")")")"
+# put SEISBOX's Termux-side scripts in $PREFIX/bin with this app's interpreter paths
+install_bin() {
+  sed "1s|^#!/data/data/com.termux/files/usr/|#!$PREFIX/|" "$1" > "$PREFIX/bin/$2"
+  chmod 755 "$PREFIX/bin/$2"
+}
 [ "$(uname -m)" = aarch64 ] || echo "Warning: tested only on aarch64 (64-bit ARM)."
 
-say "1/6  Updating Termux packages"
-pkg update -y -o Dpkg::Options::=--force-confnew
-pkg upgrade -y -o Dpkg::Options::=--force-confnew
+if [ "$APP_PKG" = com.termux ]; then
+  say "1/6  Updating Termux packages"
+  pkg update -y -o Dpkg::Options::=--force-confnew
+  pkg upgrade -y -o Dpkg::Options::=--force-confnew
 
-say "2/6  Installing Termux packages"
-pkg install -y proot-distro git curl wget chafa gnuplot python x11-repo
-pkg install -y termux-x11-nightly
+  say "2/6  Installing Termux packages"
+  pkg install -y proot-distro git curl wget chafa gnuplot python x11-repo
+  pkg install -y termux-x11-nightly
+else
+  say "1-2/6  $APP_PKG: Android-side packages are built into the app"
+  # Termux's repositories are built for com.termux; installing from them would break this app
+  if [ -f "$PREFIX/etc/apt/sources.list" ] && ! grep -q SEISBOX "$PREFIX/etc/apt/sources.list"; then
+    printf '# SEISBOX: packages here are built for %s, so the Termux repositories\n# (built for com.termux) are switched off. Use apt inside Ubuntu (geo) instead.\n' \
+      "$APP_PKG" > "$PREFIX/etc/apt/sources.list"
+    rm -f "$PREFIX"/etc/apt/sources.list.d/*.list
+  fi
+  for c in proot-distro git curl python3 termux-x11; do
+    command -v "$c" >/dev/null || { echo "Missing $c in this app build."; exit 1; }
+  done
+fi
 
 say "3/6  Shared storage (/sdcard)"
 if [ ! -w /sdcard ]; then
@@ -101,12 +121,12 @@ else
 fi
 
 say "6/6  Termux shortcuts, welcome screen, example projects"
-install -m 755 "$REPO/termux/bin/seislive" "$PREFIX/bin/seislive"
-install -m 755 "$REPO/termux/bin/Events" "$PREFIX/bin/Events"
+install_bin "$REPO/termux/bin/seislive" seislive
+install_bin "$REPO/termux/bin/Events" Events
 mkdir -p "$PREFIX/share/seisbox" && cp "$REPO/termux/share/countries.json" "$PREFIX/share/seisbox/"
-install -m 755 "$REPO/termux/bin/quakemt" "$PREFIX/bin/quakemt"
-install -m 755 "$REPO/termux/bin/mtreport" "$PREFIX/bin/mtreport"
-install -m 755 "$REPO/termux/bin/seisview" "$PREFIX/bin/seisview"
+install_bin "$REPO/termux/bin/quakemt" quakemt
+install_bin "$REPO/termux/bin/mtreport" mtreport
+install_bin "$REPO/termux/bin/seisview" seisview
 ln -sf Events "$PREFIX/bin/events"
 cp "$REPO/termux/seisbox.bashrc" "$HOME/.seisbox.bashrc"
 sed -i "s|^export SEISBOX_PROJECTS=.*|export SEISBOX_PROJECTS=\"$PROJECTS\"|" "$HOME/.seisbox.bashrc"
@@ -121,9 +141,9 @@ cp -n "$REPO/examples/"*.py "$PROJECTS/"
 
 if [ "${SEISBOX_APP:-0}" = 1 ]; then
   say "Extra apps: plot windows (Termux:X11) and notifications (SEISBOX:API)"
-  pkg install -y termux-api || true
+  [ "$APP_PKG" = com.termux ] && { pkg install -y termux-api || true; }
   offer_apk com.termux.x11 "$X11_APK" "Termux:X11"
-  offer_apk com.termux.api "$API_APK" "SEISBOX:API"
+  offer_apk "$APP_PKG.api" "$API_APK" "SEISBOX:API"
 fi
 
 say "Done!"
