@@ -210,6 +210,9 @@ final class TermuxInstaller {
                         Os.symlink(symlink.first, symlink.second);
                     }
 
+                    // SEISBOX: first terminal session installs the SEISBOX environment
+                    writeSeisboxFirstRun();
+
                     Logger.logInfo(LOG_TAG, "Moving termux prefix staging to prefix directory.");
 
                     if (!TERMUX_STAGING_PREFIX_DIR.renameTo(TERMUX_PREFIX_DIR)) {
@@ -237,6 +240,42 @@ final class TermuxInstaller {
                 }
             }
         }.start();
+    }
+
+    /** SEISBOX: login hook that runs the SEISBOX installer until it has finished once. */
+    private static final String SEISBOX_FIRSTRUN =
+        "# SEISBOX first start: installs the SEISBOX environment (runs until it has finished once).\n" +
+        "if [ ! -f \"$HOME/.seisbox/installed\" ] && [ -z \"${SEISBOX_SETUP:-}\" ] && [ -t 0 ]; then\n" +
+        "  export SEISBOX_SETUP=1\n" +
+        "  termux-wake-lock 2>/dev/null || true\n" +
+        "  printf '\\n\\033[1;36m  SEISBOX: first start setup\\033[0m\\n'\n" +
+        "  echo '  Downloads and installs everything once (about 1 GB, 10-30 min).'\n" +
+        "  echo '  Keep the app open and the screen on; needs about 6 GB free space.'\n" +
+        "  echo\n" +
+        "  if { [ -d \"$HOME/SEISBOX/.git\" ] || { pkg update -y -o Dpkg::Options::=--force-confnew &&\n" +
+        "         pkg install -y git && git clone --depth 1 https://github.com/NimaDolatabadi/SEISBOX \"$HOME/SEISBOX\"; }; } &&\n" +
+        "     SEISBOX_APP=1 SEISBOX_PREBUILT=1 bash \"$HOME/SEISBOX/install.sh\"; then\n" +
+        "    mkdir -p \"$HOME/.seisbox\" && touch \"$HOME/.seisbox/installed\"\n" +
+        "    termux-wake-unlock 2>/dev/null || true\n" +
+        "    echo; echo '  SEISBOX is ready. Starting a fresh shell...'; exec bash -l\n" +
+        "  else\n" +
+        "    echo; echo '  Setup did not finish (network?). Close and reopen the app to continue;'\n" +
+        "    echo '  finished steps are skipped.'\n" +
+        "  fi\n" +
+        "  termux-wake-unlock 2>/dev/null || true\n" +
+        "  unset SEISBOX_SETUP\n" +
+        "fi\n";
+
+    private static void writeSeisboxFirstRun() {
+        try {
+            File dir = new File(TERMUX_STAGING_PREFIX_DIR_PATH, "etc/profile.d");
+            if (!dir.isDirectory() && !dir.mkdirs()) return;
+            try (FileOutputStream out = new FileOutputStream(new File(dir, "seisbox-firstrun.sh"))) {
+                out.write(SEISBOX_FIRSTRUN.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to write SEISBOX first-run hook", e);
+        }
     }
 
     public static void showBootstrapErrorDialog(Activity activity, Runnable whenDone, String message) {
