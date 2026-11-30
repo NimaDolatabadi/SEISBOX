@@ -54,8 +54,14 @@ jobs:
 
       - name: Build SEISBOX:API (Termux:API ${{ env.TERMUX_API_REF }})
         run: |
+          # Termux:API pins a termux-shared build that JitPack no longer serves: use this repo's copy
+          ./gradlew --no-daemon :terminal-emulator:publishToMavenLocal :terminal-view:publishToMavenLocal \
+            :termux-shared:publishToMavenLocal
           git clone -q --depth 1 --branch "$TERMUX_API_REF" https://github.com/termux/termux-api "$RUNNER_TEMP/termux-api"
           cd "$RUNNER_TEMP/termux-api"
+          sed -i 's|//mavenLocal()|mavenLocal()|' build.gradle
+          sed -i 's|"com.termux.termux-app:termux-shared:[^"]*"|"com.termux:termux-shared:0.118.0"|' app/build.gradle
+          grep -n "mavenLocal\|termux-shared" build.gradle app/build.gradle
           ./gradlew --no-daemon assembleRelease
           ls app/build/outputs/apk/release/
           cp "$(ls app/build/outputs/apk/release/*.apk | head -1)" "$RUNNER_TEMP/api-unsigned.apk"
