@@ -36,6 +36,36 @@ jobs:
           grep -n '^TERMUX_APP__PACKAGE_NAME=\|^TERMUX_API_APP__PACKAGE_NAME=' scripts/properties.sh
           grep -q "^TERMUX_APP__PACKAGE_NAME=\"$APP_PACKAGE\"" scripts/properties.sh
 
+      - name: Patch recipes that hard-code com.termux
+        run: |
+          cd tp
+          # termux-api CLI: talk to com.seisbox.api (class keeps its Java name com.termux.api.*)
+          cat >> packages/termux-api/build.sh <<'SH'
+
+          termux_step_pre_configure() {
+          	sed -i -e "s|com.termux.api/.TermuxApiReceiver|${TERMUX_API_APP__PACKAGE_NAME}/com.termux.api.TermuxApiReceiver|" \
+          		-e "s|\"com.termux.api://listen\"|\"${TERMUX_API_APP__PACKAGE_NAME}://listen\"|" \
+          		-e "s|/data/data/com.termux/files/usr|${TERMUX_PREFIX}|" termux-api.c
+          	grep -n "TermuxApiReceiver\|://listen" termux-api.c
+          	! grep -n "com.termux.api/\|\"com.termux.api:" termux-api.c
+          }
+          SH
+          # termux-x11 scripts come prebuilt with /data/data/com.termux paths
+          cat >> x11-packages/termux-x11-nightly/build.sh <<'SH'
+
+          termux_step_make_install() {
+          	local DATA
+          	DATA="$(find . -type d -path '*/files/usr')"
+          	install -t "$TERMUX_PREFIX/bin" -m 755 "$DATA/bin/termux-x11" "$DATA/bin/termux-x11-preference"
+          	mkdir -p "$TERMUX_PREFIX/libexec/termux-x11"
+          	install -m 644 "$DATA/libexec/termux-x11/loader.apk" "$TERMUX_PREFIX/libexec/termux-x11/loader.apk"
+          	sed -i -e "s|/data/data/com.termux/files/usr|$TERMUX_PREFIX|g" \
+          		-e "s|/data/data/com.termux/files/home|$TERMUX_ANDROID_HOME|g" \
+          		"$TERMUX_PREFIX/bin/termux-x11" "$TERMUX_PREFIX/bin/termux-x11-preference"
+          }
+          SH
+          tail -12 packages/termux-api/build.sh
+
       - name: Build bootstrap (aarch64, all packages from source)
         run: |
           cd tp
@@ -50,6 +80,10 @@ jobs:
           unzip -p bootstrap-aarch64.zip bin/proot-distro | head -1
           unzip -l bootstrap-aarch64.zip | grep -E " bin/(python3|git|proot|proot-distro|termux-x11|termux-notification)$"
           unzip -p bootstrap-aarch64.zip bin/bash | strings | grep -m1 "/data/data/"
+          unzip -p bootstrap-aarch64.zip bin/termux-x11 | head -3
+          # nothing in the base system may point into the Termux app
+          if unzip -p bootstrap-aarch64.zip bin/termux-x11 bin/termux-api bin/bash | strings | grep -m3 "/data/data/com.termux/"; then
+            echo "found com.termux paths"; exit 1; fi
 
       - name: Publish to release "bootstrap"
         env:
