@@ -65,6 +65,13 @@ jobs:
           }
           SH
           tail -12 packages/termux-api/build.sh
+          # Android-side Python needs no tkinter (plot windows use Ubuntu's Python); tk is an
+          # X11 package the bootstrap build does not pull in
+          sed -i -e 's|^TERMUX_PKG_BUILD_DEPENDS="tk"$|TERMUX_PKG_BUILD_DEPENDS=""|' \
+            -e 's|^TERMUX_PKG_SUGGESTS="python-tkinter"$|TERMUX_PKG_SUGGESTS=""|' \
+            -e 's| _ssl _tkinter zlib| _ssl zlib|' packages/python/build.sh
+          rm -f packages/python/python-tkinter.subpackage.sh
+          ! grep -n "tk\b\|tkinter" packages/python/build.sh
 
       - name: Build bootstrap (aarch64, all packages from source)
         run: |
