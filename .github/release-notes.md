@@ -13,5 +13,7 @@ Needs Android 7+ on a 64-bit ARM phone (almost every phone since 2017) and about
 **SEISBOX-API.apk** is only needed if you skipped it during setup.
 
 ### Notes
-- SEISBOX is built on [Termux](https://github.com/termux/termux-app) and uses the same package name, so it **cannot be installed next to the Termux app**. Uninstall Termux first if you have it.
+- SEISBOX is a separate app (`com.seisbox`) built on [Termux](https://github.com/termux/termux-app): it installs **next to** Termux and does not touch it.
+- `pkg install` is switched off inside SEISBOX (Termux's repositories are built for Termux); everything SEISBOX needs is included, and `apt`/`pip` work inside `geo`.
+- Full guide, including the Android 12+ "signal 9" fix: [INSTALL.md](https://github.com/NimaDolatabadi/SEISBOX/blob/main/INSTALL.md).
 - Source code: this repository (GPLv3, a Termux fork). The tools inside are developed in [NimaDolatabadi/SEISBOX](https://github.com/NimaDolatabadi/SEISBOX).

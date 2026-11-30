@@ -7,14 +7,17 @@ ObsPy, Pyrocko, PyGMT/GMT, OpenQuake, MSNoise and the SEISBOX tools (`Events`, `
 `mtreport`, `seislive`, ...). About 1 GB download and 6 GB of space.
 
 This repository is a fork of [termux-app](https://github.com/termux/termux-app) (GPLv3). Changes:
-- app name and icon: SEISBOX;
+- app name and icon: SEISBOX, app id `com.seisbox` (`TermuxConstants.TERMUX_PACKAGE_NAME`);
 - first start runs the [SEISBOX](https://github.com/NimaDolatabadi/SEISBOX) installer with the
   ready-made Ubuntu image (`TermuxInstaller.writeSeisboxFirstRun`);
 - `.github/workflows/release.yml` builds the arm64 APK and SEISBOX:API (Termux:API signed with
   the same key) and publishes them as a release.
 
-It keeps the package name `com.termux` (all Termux packages depend on it), so it cannot be
-installed next to the Termux app.
+Its app id is `com.seisbox`, so it installs next to Termux. All Android-side programs are compiled
+for that id by `.github/workflows/bootstrap.yml` (termux-packages with the package name changed);
+`pkg install` from the Termux repositories is switched off because those are built for `com.termux`.
+
+Install guide: [INSTALL.md in SEISBOX](https://github.com/NimaDolatabadi/SEISBOX/blob/main/INSTALL.md).
 
 ---
 
