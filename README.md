@@ -25,6 +25,18 @@ seislive IU.ANMO.00.BHZ --filter 0.5 5   # live waveforms from EarthScope SeedLi
 
 ---
 
+## Easiest: the SEISBOX app (one APK)
+
+Download **[SEISBOX.apk](https://github.com/NimaDolatabadi/SEISBOX-app/releases/latest/download/SEISBOX.apk)**
+(64-bit ARM, Android 7+), install it and open it. On first start it sets up everything itself:
+Termux packages, the ready-made Ubuntu 24.04 + Python image (765 MB, built by the `rootfs`
+workflow), the SEISBOX tools, and it offers Termux:X11 and SEISBOX:API with one tap each.
+Needs about 6 GB free. It replaces the Termux app (same package name), so uninstall Termux first.
+Details: [SEISBOX-app](https://github.com/NimaDolatabadi/SEISBOX-app).
+
+Already using Termux? `SEISBOX_PREBUILT=1 bash install.sh` uses the same ready-made image
+instead of building the Python environment on the phone (minutes instead of up to an hour).
+
 ## Contents
 
 1. [How it works](#1-how-it-works)
