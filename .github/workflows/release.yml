@@ -43,11 +43,21 @@ jobs:
           echo "BT=$BT" >> "$GITHUB_ENV"
 
       - name: Build SEISBOX app (arm64)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           export TERMUX_APP_VERSION_NAME="0.118.0+seisbox.${VERSION}"
           export TERMUX_APK_VERSION_TAG="seisbox"
           export TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS=1
+          # our base system (built for com.seisbox by bootstrap.yml) replaces Termux's aarch64 one
+          gh release download bootstrap -R "$GITHUB_REPOSITORY" -p 'bootstrap-aarch64.zip*' -D "$RUNNER_TEMP/bs"
+          SUM="$(cat "$RUNNER_TEMP/bs/bootstrap-aarch64.zip.sha256")"
+          [ "$(sha256sum "$RUNNER_TEMP/bs/bootstrap-aarch64.zip" | cut -d' ' -f1)" = "$SUM" ]
+          cp "$RUNNER_TEMP/bs/bootstrap-aarch64.zip" app/src/main/cpp/bootstrap-aarch64.zip
+          sed -i "s|downloadBootstrap(\"aarch64\", \"[0-9a-f]*\"|downloadBootstrap(\"aarch64\", \"$SUM\"|" app/build.gradle
+          grep -n 'downloadBootstrap("aarch64"' app/build.gradle
           ./gradlew --no-daemon :app:downloadBootstraps   # the native build embeds them; must exist first
+          [ "$(sha256sum app/src/main/cpp/bootstrap-aarch64.zip | cut -d' ' -f1)" = "$SUM" ]
           ./gradlew --no-daemon assembleRelease
           ls app/build/outputs/apk/release/
           cp app/build/outputs/apk/release/termux-app_seisbox_arm64-v8a.apk "$RUNNER_TEMP/app-unsigned.apk"
@@ -62,6 +72,22 @@ jobs:
           sed -i 's|//mavenLocal()|mavenLocal()|' build.gradle
           sed -i 's|"com.termux.termux-app:termux-shared:[^"]*"|"com.termux:termux-shared:0.118.0"|' app/build.gradle
           grep -n "mavenLocal\|termux-shared" build.gradle app/build.gradle
+          # own app id com.seisbox.api, sharing data with com.seisbox (Java classes keep com.termux.api)
+          sed -i -e 's|applicationId "com.termux.api"|applicationId "com.seisbox.api"|' \
+            -e 's|TERMUX_PACKAGE_NAME = "com.termux"|TERMUX_PACKAGE_NAME = "com.seisbox"|' \
+            -e 's|TERMUX_APP_NAME = "Termux"|TERMUX_APP_NAME = "SEISBOX"|' \
+            -e 's|TERMUX_API_APP_NAME = "Termux:API"|TERMUX_API_APP_NAME = "SEISBOX:API"|' app/build.gradle
+          sed -i 's|${TERMUX_PACKAGE_NAME}.shared.activities|com.termux.shared.activities|' app/src/main/AndroidManifest.xml
+          sed -i 's|TERMUX_API_PACKAGE_NAME + ".TermuxApiReceiver"|"com.termux.api.TermuxApiReceiver"|' \
+            app/src/main/java/com/termux/api/TermuxAPIConstants.java
+          sed -i -e 's|<!ENTITY TERMUX_PACKAGE_NAME "com.termux">|<!ENTITY TERMUX_PACKAGE_NAME "com.seisbox">|' \
+            -e 's|<!ENTITY TERMUX_APP_NAME "Termux">|<!ENTITY TERMUX_APP_NAME "SEISBOX">|' \
+            -e 's|<!ENTITY TERMUX_API_APP_NAME "Termux:API">|<!ENTITY TERMUX_API_APP_NAME "SEISBOX:API">|' \
+            -e 's|"/data/data/com.termux/files/usr"|"/data/data/com.seisbox/files/usr"|' \
+            app/src/main/res/values/strings.xml
+          grep -n 'applicationId\|TERMUX_PACKAGE_NAME =' app/build.gradle
+          grep -n 'TermuxApiReceiver"' app/src/main/java/com/termux/api/TermuxAPIConstants.java
+          ! grep -rn '"com.termux"' app/build.gradle app/src/main/res/values/strings.xml
           ./gradlew --no-daemon assembleRelease
           ls app/build/outputs/apk/release/
           cp "$(ls app/build/outputs/apk/release/*.apk | head -1)" "$RUNNER_TEMP/api-unsigned.apk"

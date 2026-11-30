@@ -252,8 +252,8 @@ final class TermuxInstaller {
         "  echo '  Downloads and installs everything once (about 1 GB, 10-30 min).'\n" +
         "  echo '  Keep the app open and the screen on; needs about 6 GB free space.'\n" +
         "  echo\n" +
-        "  if { [ -d \"$HOME/SEISBOX/.git\" ] || { pkg update -y -o Dpkg::Options::=--force-confnew &&\n" +
-        "         pkg install -y git && git clone --depth 1 https://github.com/NimaDolatabadi/SEISBOX \"$HOME/SEISBOX\"; }; } &&\n" +
+        "  if { [ -d \"$HOME/SEISBOX/.git\" ] ||\n" +
+        "       git clone --depth 1 https://github.com/NimaDolatabadi/SEISBOX \"$HOME/SEISBOX\"; } &&\n" +
         "     SEISBOX_APP=1 SEISBOX_PREBUILT=1 bash \"$HOME/SEISBOX/install.sh\"; then\n" +
         "    mkdir -p \"$HOME/.seisbox\" && touch \"$HOME/.seisbox/installed\"\n" +
         "    termux-wake-unlock 2>/dev/null || true\n" +
