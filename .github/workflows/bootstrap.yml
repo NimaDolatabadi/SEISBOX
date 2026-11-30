@@ -72,6 +72,8 @@ jobs:
             -e 's| _ssl _tkinter zlib| _ssl zlib|' packages/python/build.sh
           # (python-tkinter.subpackage.sh stays: other recipes refer to it; it just ends up empty)
           grep -n "^TERMUX_PKG_BUILD_DEPENDS\| _ssl " packages/python/build.sh
+          # bzip2, curl, openssl-tool, xz-utils are subpackages now: build their parents
+          bash ../.github/patch-build-bootstraps.sh scripts/build-bootstraps.sh
 
       - name: Build bootstrap (aarch64, all packages from source)
         run: |
