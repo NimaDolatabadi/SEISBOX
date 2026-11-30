@@ -30,7 +30,10 @@ jobs:
           df -h /
 
       - name: Get termux-packages
-        run: git clone -q --depth 1 https://github.com/termux/termux-packages tp
+        run: |
+          git clone -q --depth 1 https://github.com/termux/termux-packages tp
+          # the builder inside Docker runs as another user and writes the zip into this folder
+          chmod a+rwx tp
 
       - name: Set package name to ${{ env.APP_PACKAGE }}
         run: |
