@@ -81,4 +81,4 @@ On Android 14+ the same switch is also under Developer options → *Disable chil
 
 Built by GitHub Actions: the Ubuntu image by the `rootfs` workflow of this repository
 (release [`rootfs`](https://github.com/NimaDolatabadi/SEISBOX/releases/tag/rootfs)), the app by
-[SEISBOX-app](https://github.com/NimaDolatabadi/SEISBOX-app).
+the [`app` branch](https://github.com/NimaDolatabadi/SEISBOX/tree/app).

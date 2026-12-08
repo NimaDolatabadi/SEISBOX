@@ -33,7 +33,7 @@ Termux packages, the ready-made Ubuntu 24.04 + Python image (765 MB, built by th
 workflow), the SEISBOX tools, and it offers Termux:X11 and SEISBOX:API with one tap each.
 Needs about 6 GB free. It is a separate app (`com.seisbox`), so it installs next to Termux.
 Step-by-step for both ways (app or Termux): **[INSTALL.md](INSTALL.md)**.
-App source: [SEISBOX-app](https://github.com/NimaDolatabadi/SEISBOX-app).
+App source: the [`app` branch](https://github.com/NimaDolatabadi/SEISBOX/tree/app).
 
 Already using Termux? `SEISBOX_PREBUILT=1 bash install.sh` uses the same ready-made image
 instead of building the Python environment on the phone (minutes instead of up to an hour).
