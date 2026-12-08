@@ -1,12 +1,13 @@
 # SEISBOX app (Android, 64-bit ARM)
 
 A Python seismology workstation in one app: install **SEISBOX.apk** from the
-[Releases](https://github.com/NimaDolatabadi/SEISBOX-app/releases/latest) page and open it.
+[Releases](https://github.com/NimaDolatabadi/SEISBOX/releases/latest) page and open it.
 On first start it downloads and sets up everything itself: Ubuntu 24.04 with Python 3.12,
 ObsPy, Pyrocko, PyGMT/GMT, OpenQuake, MSNoise and the SEISBOX tools (`Events`, `quakemt`,
 `mtreport`, `seislive`, ...). About 1 GB download and 6 GB of space.
 
-This repository is a fork of [termux-app](https://github.com/termux/termux-app) (GPLv3). Changes:
+This is the `app` branch of [SEISBOX](https://github.com/NimaDolatabadi/SEISBOX): the Android app's source,
+a fork of [termux-app](https://github.com/termux/termux-app) (GPLv3). Changes:
 - app name and icon: SEISBOX, app id `com.seisbox` (`TermuxConstants.TERMUX_PACKAGE_NAME`);
 - first start runs the [SEISBOX](https://github.com/NimaDolatabadi/SEISBOX) installer with the
   ready-made Ubuntu image (`TermuxInstaller.writeSeisboxFirstRun`);

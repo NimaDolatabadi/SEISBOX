@@ -4,8 +4,11 @@
 # com.termux only. Published to the release "bootstrap"; release.yml embeds it in the APK.
 name: bootstrap
 
+# Lives on the `app` branch of SEISBOX: push a tag bootstrap-build-* on an app-branch commit to run it.
 on:
   workflow_dispatch:
+  push:
+    tags: ["bootstrap-build-*"]
 
 permissions:
   contents: write

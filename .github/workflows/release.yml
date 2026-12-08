@@ -1,6 +1,7 @@
 # SEISBOX app: builds the arm64 APK (Termux fork with the SEISBOX first-start installer)
 # and SEISBOX:API (upstream Termux:API, signed with the same key so they can share data),
-# then publishes both as a GitHub release. Run it from the Actions tab or push a tag v*.
+# then publishes both as a GitHub release. Lives on the `app` branch of SEISBOX: push a tag v*
+# on an app-branch commit to build (Actions-tab runs need the file on the default branch).
 name: release
 
 on:
