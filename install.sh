@@ -21,7 +21,7 @@ PROJECTS="${SEISBOX_PROJECTS:-/sdcard/termux/projects}"
 PREBUILT="${SEISBOX_PREBUILT:-0}"
 ROOTFS_URL="${SEISBOX_ROOTFS_URL:-https://github.com/NimaDolatabadi/SEISBOX/releases/download/rootfs/seisbox-rootfs-aarch64.tar.xz}"
 X11_APK="https://github.com/termux/termux-x11/releases/download/nightly/termux-x11-universal-release.apk"
-API_APK="https://github.com/NimaDolatabadi/SEISBOX-app/releases/latest/download/SEISBOX-API.apk"
+API_APK="https://github.com/NimaDolatabadi/SEISBOX/releases/latest/download/SEISBOX-API.apk"
 CACHE="$HOME/.cache/seisbox"
 
 say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }

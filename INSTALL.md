@@ -19,8 +19,8 @@ about **6 GB free** internal storage, internet during setup.
 ## A. SEISBOX app
 
 1. On the phone, download **SEISBOX.apk** from
-   <https://github.com/NimaDolatabadi/SEISBOX-app/releases/latest>
-   (direct link: <https://github.com/NimaDolatabadi/SEISBOX-app/releases/latest/download/SEISBOX.apk>).
+   <https://github.com/NimaDolatabadi/SEISBOX/releases/latest>
+   (direct link: <https://github.com/NimaDolatabadi/SEISBOX/releases/latest/download/SEISBOX.apk>).
 2. Open the downloaded file and tap **Install**. The first time, Android asks to allow installs
    from your browser or file manager: allow it.
 3. Open **SEISBOX**. The first start sets everything up by itself:
