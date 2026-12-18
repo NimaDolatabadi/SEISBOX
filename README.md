@@ -498,6 +498,17 @@ Small quakes are too weak at teleseismic distances, so the inversion switches to
 The uncertainty numbers are lower limits: they show how well the data pin the mechanism down for
 the 1-D model, not how wrong the model is (Greece: ±14° reported, 25–30° from USGS/GFZ).
 
+**Frequency-band sweep (`--band-sweep`).** After the inversion, the same records are inverted
+again in several period bands, each with its own depth search. The data and Green's functions are
+not downloaded again: they are stored raw and filtered for each band, so the sweep adds only
+computing time. Default bands: regional 8–25, 10–30, 15–40, 20–50 and 25–60 s; teleseismic 30–60 to
+60–150 s; below M6 the body-wave band is swept (8–25 to 20–60 s). You can also give your own
+bands, e.g. `--band-sweep 10-30,15-40,20-50`. For each band the log lists VR, Mw, depth,
+strike/dip/rake and the Kagan angle to the main solution. It then marks the result **stable**
+(all bands within 25° and 0.2 Mw) or **band-dependent**. The figure `inversion_band_sweep.png`
+is also a page in the PDF report. A band-dependent result usually means the 1-D model or noise
+controls the shorter periods. Trust the longer-period answer more in that case.
+
 Validation on recent quakes (teleseismic mode):
 
 | Quake | Stations | SEISBOX result | Published | Difference |

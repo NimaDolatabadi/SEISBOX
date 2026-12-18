@@ -154,7 +154,8 @@ def load_run(folder):
                 t = None
             return {"folder": folder, "name": os.path.basename(folder), "layer": layer, "event": ev,
                     "t": t, "own": own, "refs": refs, "summary": summary,
-                    "fits": os.path.join(folder, "inversion_waveform_fits.png")}
+                    "fits": os.path.join(folder, "inversion_waveform_fits.png"),
+                    "sweep": os.path.join(folder, "inversion_band_sweep.png")}
     raise FileNotFoundError(f"no inversion.json or published.json in {folder}")
 
 
@@ -423,14 +424,13 @@ def page_summary(pdf, r, page_label):
     pdf.savefig(fig); plt.close(fig)
 
 
-def page_fits(pdf, r, page_label):
-    if not (r["own"] and os.path.isfile(r["fits"])):
+def page_fits(pdf, r, page_label, key="fits", title="Waveform fits (black data, red synthetics)"):
+    if not (r["own"] and os.path.isfile(r.get(key, ""))):
         return
-    img = plt.imread(r["fits"])
+    img = plt.imread(r[key])
     fig = plt.figure(figsize=A4)
     header(fig, r, page_label)
-    fig.text(0.06, 0.915, "Waveform fits (black data, red synthetics)", fontsize=10,
-             fontweight="bold", va="top")
+    fig.text(0.06, 0.915, title, fontsize=10, fontweight="bold", va="top")
     h, w = img.shape[:2]
     box_w, box_h = 0.9, 0.84
     aspect = (h / w) * (A4[0] / A4[1])
@@ -571,6 +571,8 @@ def build(runs, out, log=True, overview=None):
             label = f"event {i + 1}/{len(runs)}" if len(runs) > 1 else ""
             page_summary(pdf, r, label)
             page_fits(pdf, r, label)
+            page_fits(pdf, r, label, "sweep", "Frequency-band sweep: same records inverted in "
+                      "several period bands (issue #20)")
             if log:
                 page_log(pdf, r, label)
         d = pdf.infodict()

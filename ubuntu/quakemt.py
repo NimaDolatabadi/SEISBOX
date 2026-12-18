@@ -71,6 +71,10 @@ REG_VR_MIN = 20.0                       # regional: below this refuse; REG_VR_MI
 REG_VR_OK = 40.0                        # regional: at or above this (and decent coverage) not "low confidence"
 REG_CHANNELS = ("BH", "HH")             # broadband, preferred in this order
 REG_MAG_MAX = 5.5                       # auto mode: regional below this magnitude
+# --band-sweep defaults (issue #20): period bands (s) around each mode's main band
+SWEEP_REG = ((8.0, 25.0), (10.0, 30.0), (15.0, 40.0), (20.0, 50.0), (25.0, 60.0))
+SWEEP_TELE = ((30.0, 60.0), (35.0, 80.0), (40.0, 100.0), (50.0, 100.0), (60.0, 150.0))
+SWEEP_BODY = ((8.0, 25.0), (10.0, 30.0), (12.0, 40.0), (15.0, 50.0), (20.0, 60.0))
 C = {"ok": "\033[32m", "warn": "\033[33m", "bad": "\033[31m", "h": "\033[1;36m", "dim": "\033[2m",
      "b": "\033[1m", "0": "\033[0m"}
 
@@ -691,6 +695,44 @@ def solve(keys, data, g, win, shifts, maxlag=30.0, iters=4):
     return best
 
 
+def clear_traces(data, stations, win, band):
+    """Traces with a clear signal, and their SNR weights in TRACE_W. Signal = rms over the
+    strongest stretch of one longest period (issue #16: the rms over the whole long window
+    diluted short arrivals)."""
+    keys = []
+    TRACE_W.clear()
+    nseg = max(3, int(round(band[1] / DT)))
+    for s in stations:
+        key = f"{s['net']}.{s['sta']}"
+        for c in data.get(key, {}):
+            if (key, c) not in win:
+                continue
+            i0, i1, n0 = win[(key, c)]
+            x = data[key][c]
+            noise = np.sqrt(np.mean(x[max(0, n0):i0] ** 2)) if i0 - max(0, n0) > 20 else 0
+            p = x[i0:i1] ** 2
+            sig = (np.sqrt(np.convolve(p, np.ones(nseg) / nseg, "valid").max()) if len(p) >= nseg
+                   else np.sqrt(np.mean(p)) if len(p) else 0.0)
+            snr = sig / noise if noise > 0 else np.inf
+            if sig > 0 and snr > SNR_MIN:
+                keys.append((key, c))
+                TRACE_W[(key, c)] = min(1.0, snr / SNR_FULL)
+    return keys
+
+
+def amp_scale(best):
+    """Scalar-moment correction: median data/synthetic amplitude ratio of well-fitting traces
+    (issue #2). Returns (factor, n traces) or (None, n) when too few traces fit well."""
+    tv = trace_vr(best)
+    pos, ratios = 0, []
+    for key, c, _, nn in best["idx"]:
+        d, sy = best["d"][pos:pos + nn], best["syn"][pos:pos + nn]
+        if tv[(key, c)] > 50 and sy @ sy > 0:
+            ratios.append((d @ sy) / (sy @ sy))   # per-trace amplitude ratio data/synthetic
+        pos += nn
+    return (float(np.median(ratios)) if len(ratios) >= 6 else None), len(ratios)
+
+
 def trace_vr(sol):
     out = {}
     pos = 0
@@ -788,29 +830,11 @@ def invert(ev, args, outdir, regional=False):
     if len(stations) < (4 if regional else 6):
         raise RuntimeError("too few usable records")
     win = windows(ev, stations, n, regional)
+    raw_data = data                         # kept raw for --band-sweep (issue #20)
     data = {s_key: expand(raw, next(s["dist"] for s in stations if f"{s['net']}.{s['sta']}" == s_key),
                           band, bband, use_body) for s_key, raw in data.items()}
 
-    # signal-to-noise check per component and band. Signal = rms over the strongest stretch of
-    # one longest period (issue #16: the rms over the whole long window diluted short arrivals)
-    keys = []
-    TRACE_W.clear()
-    nseg = max(3, int(round(band[1] / DT)))
-    for s in stations:
-        key = f"{s['net']}.{s['sta']}"
-        for c in data[key]:
-            if (key, c) not in win:
-                continue
-            i0, i1, n0 = win[(key, c)]
-            x = data[key][c]
-            noise = np.sqrt(np.mean(x[max(0, n0):i0] ** 2)) if i0 - max(0, n0) > 20 else 0
-            p = x[i0:i1] ** 2
-            sig = (np.sqrt(np.convolve(p, np.ones(nseg) / nseg, "valid").max()) if len(p) >= nseg
-                   else np.sqrt(np.mean(p)) if len(p) else 0.0)
-            snr = sig / noise if noise > 0 else np.inf
-            if sig > 0 and snr > SNR_MIN:
-                keys.append((key, c))
-                TRACE_W[(key, c)] = min(1.0, snr / SNR_FULL)
+    keys = clear_traces(data, stations, win, band)
 
     # Below M6 the long-period waveforms are too noisy / too model-dependent; body waves
     # alone solved M5.4-5.9 quakes that full waveforms could not (issue #3: Peru M5.9
@@ -850,6 +874,8 @@ def invert(ev, args, outdir, regional=False):
         detail("  double-couple constrained (strike/dip/rake grid, 5° steps); --full-mt for a free tensor")
     results = []
     gcache = {}
+    graw = {}                               # raw synthetics per depth, for --band-sweep
+    dropped = set()                         # stations dropped for bad gain
     step = (depths[1] - depths[0]) if len(depths) > 1 else 10.0
     queue = sorted(depths, key=lambda d: abs(d - ev["depth"]))   # catalogue depth first
     ref_lags = None
@@ -857,8 +883,8 @@ def invert(ev, args, outdir, regional=False):
         dep = queue.pop(0)
         progress(f"Green's functions + inversion at {dep:.0f} km depth "
                  f"({len(results) + 1}/{len(results) + len(queue) + 1})…")
-        gcache[dep] = expand_greens(greens(ev, stations, dep, t_end, band, n, model), stations, band,
-                                    bband, use_body, stf)
+        graw[dep] = greens(ev, stations, dep, t_end, band, n, model)
+        gcache[dep] = expand_greens(graw[dep], stations, band, bband, use_body, stf)
         use = [k for k in keys if k[0] in gcache[dep] and k[1] in gcache[dep][k[0]]
                and all(x is not None for x in gcache[dep][k[0]][k[1]])]
         # station lags are fitted once at the catalogue depth and then kept fixed, so
@@ -875,6 +901,7 @@ def invert(ev, args, outdir, regional=False):
                     detail(f"    drop {k}: amplitude {r:.2g}x the median data/synthetic ratio "
                            "(wrong gain in its metadata?)")
                 keys = [k for k in keys if k[0] not in bad]
+                dropped |= set(bad)
                 use = left
                 sol = solve(use, data, gcache[dep], win, shifts, maxlag=maxlag)
             ref_lags = sol["lags"]
@@ -907,16 +934,9 @@ def invert(ev, args, outdir, regional=False):
     # over all traces is pulled low by misfit (issue #2: Banda dMw -0.07 -> -0.02,
     # Peru -0.16 -> -0.11 vs USGS Mww)
     if not regional:   # regional tests (CA, Greece): scaling pushed Mw 0.04-0.07 too high
-        tv = trace_vr(best)
-        pos, ratios = 0, []
-        for key, c, _, nn in best["idx"]:
-            d, sy = best["d"][pos:pos + nn], best["syn"][pos:pos + nn]
-            if tv[(key, c)] > 50 and sy @ sy > 0:
-                ratios.append((d @ sy) / (sy @ sy))   # per-trace amplitude ratio data/synthetic
-            pos += nn
-        if len(ratios) >= (4 if regional else 6):
-            f = float(np.median(ratios))
-            detail(f"  amplitude scaling from {len(ratios)} well-fitting traces: x{f:.3f}")
+        f, nr = amp_scale(best)
+        if f is not None:
+            detail(f"  amplitude scaling from {nr} well-fitting traces: x{f:.3f}")
             best["m"] = [x * f for x in best["m"]]
     mw_best = mt_props(best["m"])["Mw"]
     nsta = len({k for k, _ in best["keys"]})
@@ -964,7 +984,170 @@ def invert(ev, args, outdir, regional=False):
                  depth_curve=[(r["depth"], r["vr"]) for r in results])
     progress("")
     plot_fits(ev, best, stations, win, outdir, band, bband if use_body else None)
+    if args.band_sweep:
+        ctx = dict(ev=ev, stations=stations, win=win, raw_data=raw_data, graw=graw, band=band,
+                   bband=bband, use_body=use_body, body_only=body_only, stf=stf, shifts=shifts,
+                   regional=regional, units=units, dropped=dropped, maxlag=args.maxlag)
+        props["_sweep"] = (ctx, best)        # run by main() after the solution is shown
     return props
+
+
+def parse_bands(spec):
+    """'10-30,15-40' -> ((10, 30), (15, 40)); periods in s, shorter first."""
+    out = []
+    for part in spec.split(","):
+        lo, hi = (float(x) for x in part.strip().split("-"))
+        if not 0 < lo < hi:
+            raise ValueError(f"bad period band {part!r} (want Tmin-Tmax in s)")
+        out.append((lo, hi))
+    return tuple(out)
+
+
+def band_sweep(ctx, spec, main, mw_main):
+    """Frequency-band sweep (issue #20): invert the same records again in several period bands,
+    each with its own depth search, using the raw data and synthetics already downloaded.
+    A robust solution keeps its mechanism, Mw and depth across bands; drift with band means the
+    1-D model or noise controls the shorter periods. Below M6 (body waves only) the body-wave
+    band is swept; otherwise the full-waveform band (body-wave band kept fixed)."""
+    regional, sweep_body = ctx["regional"], ctx["body_only"]
+    ref_band = tuple(ctx["bband"] if sweep_body else ctx["band"])
+    if spec == "auto":
+        bands = set(SWEEP_REG if regional else SWEEP_BODY if sweep_body else SWEEP_TELE)
+        bands = sorted(bands | {ref_band})
+    else:
+        bands = sorted(set(parse_bands(spec)))
+    nyq = 2.5 * DT                              # shortest usable period with this sampling
+    bands = [b for b in bands if b[0] >= nyq]
+    stations, win = ctx["stations"], ctx["win"]
+    dist = {f"{s['net']}.{s['sta']}": s["dist"] for s in stations}
+    depths = sorted(ctx["graw"], key=lambda d: abs(d - main["depth"]))   # main best depth first
+    nmin_tr, nmin_st = (6, 3) if regional else (8, 4)
+    saved_w = dict(TRACE_W)
+    say("\n▶ Frequency-band sweep" + (" (body-wave band)" if sweep_body else ""))
+    rows = []
+    for bi, b in enumerate(bands):
+        sb, bb = (ctx["band"], b) if sweep_body else (b, ctx["bband"])
+        row = {"band": list(b), "main": b == ref_band}
+        progress(f"band sweep {b[0]:.0f}-{b[1]:.0f} s ({bi + 1}/{len(bands)})…")
+        try:
+            data = {k: expand(raw, dist[k], sb, bb, ctx["use_body"]) for k, raw in ctx["raw_data"].items()}
+            keys = [k for k in clear_traces(data, stations, win, b) if k[0] not in ctx["dropped"]]
+            if sweep_body:
+                keys = [k for k in keys if k[1] in BODY_COMPS]
+            if len(keys) < nmin_tr or len({k for k, _ in keys}) < nmin_st:
+                raise RuntimeError(f"only {len(keys)} traces with a clear signal")
+            if ctx["maxlag"] is not None:
+                maxlag = ctx["maxlag"]
+            elif regional:
+                maxlag = 0.5 * b[0]
+            else:
+                maxlag = 30.0 if sb[0] >= 50 else 25.0
+            res, lags = [], None
+            for dep in depths:
+                g = expand_greens(ctx["graw"][dep], stations, sb, bb, ctx["use_body"], ctx["stf"])
+                use = [k for k in keys if k[0] in g and k[1] in g[k[0]]]
+                if len(use) < nmin_tr:
+                    continue
+                sol = (solve(use, data, g, win, ctx["shifts"], maxlag=maxlag) if lags is None
+                       else solve_fixed(use, data, g, win, ctx["shifts"], lags))
+                lags = sol["lags"]
+                tv = trace_vr(sol)
+                good = [k for k in use if tv[k] > -20]
+                if nmin_tr <= len(good) < len(use):
+                    sol = solve_fixed(good, data, g, win, ctx["shifts"], lags)
+                    use = good
+                if ctx["units"] is not None:
+                    sol = to_dc(sol, ctx["units"])
+                sol.update(depth=dep, keys=use)
+                res.append(sol)
+            if not res:
+                raise RuntimeError("no depth with enough traces")
+            best = max(res, key=lambda r: r["vr"])
+            if not regional:
+                f, _ = amp_scale(best)
+                if f is not None:
+                    best["m"] = [x * f for x in best["m"]]
+            pr = mt_props(best["m"])
+            row.update(vr=float(best["vr"]), Mw=pr["Mw"], dMw=pr["Mw"] - mw_main, depth=float(best["depth"]),
+                       np1=pr["np1"], m=pr["m"], kagan=float(kagan_angle(best["m"], main["m"])),
+                       shift=float(best["shift"]), ntraces=len(best["keys"]),
+                       nsta=len({k for k, _ in best["keys"]}),
+                       depth_curve=sorted((float(r["depth"]), float(r["vr"])) for r in res))
+        except Exception as e:
+            row["error"] = str(e)
+        rows.append(row)
+    TRACE_W.clear()
+    TRACE_W.update(saved_w)
+    progress("")
+    detail("  band (s)     VR %    Mw    ΔMw  depth   strike/dip/rake    Kagan  traces")
+    for r in rows:
+        lab = f"{r['band'][0]:.0f}-{r['band'][1]:.0f}" + ("*" if r["main"] else "")
+        if "error" in r:
+            detail(f"  {lab:10s}  failed: {r['error']}")
+            continue
+        s_, d_, k_ = r["np1"]
+        detail(f"  {lab:10s} {r['vr']:5.0f}  {r['Mw']:5.2f}  {r['dMw']:+5.2f}  {r['depth']:4.0f}   "
+               f"{s_:4.0f}/{d_:3.0f}/{k_:5.0f}     {r['kagan']:4.0f}°  {r['ntraces']:4d}")
+    detail("  * main band. Kagan = angle to the main solution.")
+    ok = [r for r in rows if "error" not in r and not r["main"]]
+    if ok:
+        kmax = max(r["kagan"] for r in ok)
+        mws = [r["Mw"] for r in ok] + [mw_main]
+        deps = [r["depth"] for r in ok] + [main["depth"]]
+        stable = kmax <= 25 and max(mws) - min(mws) <= 0.2
+        say(f"  across {len(ok) + 1} bands: mechanism within {kmax:.0f}°, Mw {min(mws):.2f}-{max(mws):.2f}, "
+            f"depth {min(deps):.0f}-{max(deps):.0f} km: " + ("stable" if stable else "band-dependent"),
+            "ok" if stable else "warn")
+    return rows
+
+
+def plot_band_sweep(rows, outdir, ev):
+    """Beachball per band, then VR, Mw, Kagan angle and depth against band (issue #20)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from obspy.imaging.beachball import beach
+    ok = [r for r in rows if "error" not in r]
+    if len(ok) < 2:
+        return
+    blue, orange, ink, ink2 = "#257de0", "#f47230", "#191919", "#666666"
+    labels = [f"{r['band'][0]:.0f}-{r['band'][1]:.0f} s" for r in ok]
+    x = np.arange(len(ok))
+    fig = plt.figure(figsize=(max(8.0, 1.9 * len(ok)), 9.0), facecolor="white")
+    gs = fig.add_gridspec(3, 2, height_ratios=[0.8, 1, 1], hspace=0.5, wspace=0.28)
+    ax = fig.add_subplot(gs[0, :])
+    ax.set_xlim(-0.6, len(ok) - 0.4); ax.set_ylim(-0.7, 0.48); ax.set_aspect("equal"); ax.axis("off")
+    for i, r in enumerate(ok):
+        ax.add_collection(beach(r["m"], xy=(i, 0), width=0.85, linewidth=1,
+                                facecolor=orange if r["main"] else blue))
+        ax.text(i, -0.6, labels[i] + (" (main)" if r["main"] else ""), ha="center", fontsize=9,
+                color=ink, fontweight="bold" if r["main"] else "normal")
+    panels = [("vr", "Variance reduction (%)"), ("Mw", "Mw"),
+              ("kagan", "Kagan angle to main solution (°)"), ("depth", "Best depth (km)")]
+    for j, (key, title) in enumerate(panels):
+        a = fig.add_subplot(gs[1 + j // 2, j % 2])
+        y = [r[key] for r in ok]
+        a.plot(x, y, color=blue, lw=2, zorder=2)
+        a.scatter(x, y, s=64, color=[orange if r["main"] else blue for r in ok],
+                  edgecolor="white", linewidth=2, zorder=3)
+        if key == "kagan":
+            a.axhspan(0, 25, color="#e8e8e8", zorder=0)
+            a.text(x[0] + 0.5, 24, "≤25°: same mechanism", ha="left", va="top", fontsize=8, color=ink2)
+            a.set_ylim(0, max(40, max(y) * 1.15))
+        if key == "depth":
+            a.invert_yaxis()
+        a.set_title(title, fontsize=10, color=ink, loc="left")
+        a.set_xticks(x); a.set_xticklabels(labels, fontsize=8, color=ink2)
+        a.tick_params(axis="y", labelsize=8, colors=ink2)
+        a.grid(axis="y", color="#e0e0e0", lw=0.8); a.set_axisbelow(True)
+        for sp in ("top", "right"):
+            a.spines[sp].set_visible(False)
+        for sp in ("left", "bottom"):
+            a.spines[sp].set_color("#bbbbbb")
+    fig.suptitle(f"Frequency-band sweep, M{ev['mag']:.1f} {ev['time'].strftime('%Y-%m-%d %H:%M')} UTC "
+                 "(orange = main band)", fontsize=11, color=ink)
+    fig.savefig(os.path.join(outdir, "inversion_band_sweep.png"), dpi=120, bbox_inches="tight")
+    plt.close(fig)
 
 
 def preceding_quakes(ev, hours=3.0):
@@ -1187,10 +1370,18 @@ def main():
     p.add_argument("--name", default="", help="folder name under $SEISBOX_PROJECTS/mt "
                    "(default: date_time_magnitude_region)")
     p.add_argument("--outdir", default="", help="full output folder path (overrides --name)")
+    p.add_argument("--band-sweep", nargs="?", const="auto", default="", metavar="BANDS",
+                   help="after the inversion, re-invert in several period bands to test stability "
+                   "(default bands for the mode, or e.g. 10-30,15-40,20-50)")
     p.add_argument("--no-report", action="store_true",
                    help="do not write inversion_report.pdf (made with mtreport after --invert)")
     p.add_argument("--no-terminal-plot", action="store_true", help=argparse.SUPPRESS)  # kept for old calls
     a = p.parse_args()
+    if a.band_sweep and a.band_sweep != "auto":
+        try:
+            parse_bands(a.band_sweep)
+        except ValueError as e:
+            p.error(f"--band-sweep: {e}")
 
     ev = {"time": UTCDateTime(a.time), "lat": a.lat, "lon": a.lon, "depth": a.depth, "mag": a.mag}
     mtdir = os.path.join(os.environ.get("SEISBOX_PROJECTS", "/sdcard/termux/projects"), "mt")
@@ -1269,6 +1460,14 @@ def main():
                            f"ΔMw {mine['Mw'] - s['Mw']:+.2f}")
                 detail("  Note: the data cannot tell which nodal plane is the actual fault;"
                        " use aftershocks or known faults.")
+                if "_sweep" in mine:
+                    ctx, best = mine.pop("_sweep")
+                    try:
+                        mine["band_sweep"] = band_sweep(ctx, a.band_sweep, best, mine["Mw"])
+                        plot_band_sweep(mine["band_sweep"], outdir, ev)
+                    except Exception as e:
+                        progress("")
+                        say(f"  band sweep failed: {e}", "warn")
             except Exception as e:
                 progress("")
                 say(f"  inversion failed: {e}", "bad")
@@ -1281,9 +1480,11 @@ def main():
         files.append(png)
     if mine:
         files.append("inversion_waveform_fits.png")
+        if os.path.isfile(os.path.join(outdir, "inversion_band_sweep.png")):
+            files.append("inversion_band_sweep.png")
     with open(os.path.join(outdir, f"{layer}.json"), "w") as f:
         json.dump({"event": {**ev, "time": str(ev["time"]), "region": a.region, "usgs_id": usgs_id},
-                   "solutions": [{k: v for k, v in s.items() if k not in ("d", "syn", "idx", "G", "a")}
+                   "solutions": [{k: v for k, v in s.items() if k not in ("d", "syn", "idx", "G", "a", "_sweep")}
                                  for s in allsols]}, f, indent=1, default=float)
     files += [f"{layer}_summary.txt", f"{layer}.json"]
     say(f"\nSaved: {outdir}/", "dim")
