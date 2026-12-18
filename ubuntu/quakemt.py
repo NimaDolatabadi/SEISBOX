@@ -765,6 +765,80 @@ def resample_stations(results, best, data, gcache, win, units, mw_best, nboot, s
     return out
 
 
+def depth_solutions(results, best, m_raw, mw_best):
+    """Mechanism, Mw, VR and centroid shift of every trial depth (issue #22). Mw carries the
+    same amplitude scaling as the best solution, so the values are comparable across depths."""
+    off = mw_best - mt_props(m_raw)["Mw"]
+    out = []
+    for r in sorted(results, key=lambda r: r["depth"]):
+        m = m_raw if r is best else r["m"]
+        pr = mt_props(m)
+        out.append({"depth": float(r["depth"]), "vr": float(r["vr"]), "m": pr["m"], "Mw": pr["Mw"] + off,
+                    "np1": pr["np1"], "dc": pr["dc"], "shift": float(r["shift"]),
+                    "kagan": float(kagan_angle(m, best["m"])), "best": r is best})
+    return out
+
+
+def plot_depth_misfit(mine, refs, ev, outdir):
+    """Misfit (100 - VR) against trial depth, with the mechanism found at each depth (issue #22)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from obspy.imaging.beachball import beach
+    ds = mine.get("depth_solutions") or []
+    if len(ds) < 2:
+        return
+    blue, orange, ink, ink2, ref_c = "#257de0", "#f47230", "#191919", "#666666", "#1b64be"
+    dep = np.array([d["depth"] for d in ds])
+    mis = np.array([100 - d["vr"] for d in ds])
+    W, H = max(8.0, 1.25 * len(ds) + 2.5), 5.6
+    fig, ax = plt.subplots(figsize=(W, H), facecolor="white")
+    span = max(dep.max() - dep.min(), 10.0)
+    x0, x1 = dep.min() - 0.12 * span, dep.max() + 0.12 * span
+    gap = np.min(np.diff(dep)) if len(dep) > 1 else span
+    rng = max(mis.max() - mis.min(), 4.0)
+    ball_y = 0.32 * rng                          # beachball height in misfit units
+    y0, y1 = mis.min() - 0.15 * rng, mis.max() + ball_y * 1.6 + 0.12 * rng
+    ax.set_xlim(x0, x1); ax.set_ylim(y0, y1)
+    fig.subplots_adjust(left=0.08, right=0.98, top=0.86, bottom=0.12)
+    lo, hi = mine.get("depth_range", (mine["depth"], mine["depth"]))
+    if hi > lo:
+        ax.axvspan(lo - 0.3 * gap, hi + 0.3 * gap, color="#ececec", zorder=0)
+        ax.text(0.5 * (lo + hi), y0 + 0.02 * (y1 - y0), "fit nearly as well", ha="center", va="bottom",
+                fontsize=8, color=ink2)
+    ax.plot(dep, mis, color=blue, lw=2, zorder=2)
+    ax.scatter(dep, mis, s=64, color=[orange if d["best"] else blue for d in ds], edgecolor="white",
+               linewidth=2, zorder=3)
+    # beachball size: same physical size on screen, so give width/height in data units separately
+    ax_w, ax_h = W * 0.90, H * 0.74
+    size_in = min(0.85, 0.8 * ax_w * min(gap, span) / (x1 - x0))
+    bw, bh = size_in * (x1 - x0) / ax_w, size_in * (y1 - y0) / ax_h
+    for d, x, y in zip(ds, dep, mis):
+        yc = y + 0.12 * rng + bh / 2
+        ax.add_collection(beach(d["m"], xy=(x, yc), width=(bw, bh), linewidth=0.8,
+                                facecolor=orange if d["best"] else blue, zorder=4))
+        ax.text(x, yc + bh / 2 + 0.01 * (y1 - y0), f"{d['kagan']:.0f}°" if not d["best"] else "best",
+                ha="center", va="bottom", fontsize=7.5, color=ink2, fontweight="bold" if d["best"] else "normal")
+    ylab = 0.06 * (y1 - y0)
+    if ev.get("depth") is not None:
+        ax.axvline(ev["depth"], color=ink2, ls=":", lw=1, zorder=1)
+        ax.text(ev["depth"], y1 - ylab * 0.2, " catalogue", fontsize=7.5, color=ink2, va="top")
+    for i, s in enumerate(r for r in refs if r.get("depth") is not None):
+        ax.axvline(s["depth"], color=ref_c, ls="--", lw=1, zorder=1)
+        ax.text(s["depth"], y1 - ylab * (1.0 + 0.8 * i), f" {s['agency']}", fontsize=7.5, color=ref_c, va="top")
+    ax.set_xlabel("centroid depth (km)", fontsize=9, color=ink)
+    ax.set_ylabel("misfit, 100 − VR (%)", fontsize=9, color=ink)
+    ax.tick_params(labelsize=8, colors=ink2)
+    ax.grid(axis="y", color="#e0e0e0", lw=0.8); ax.set_axisbelow(True)
+    for sp in ("top", "right"):
+        ax.spines[sp].set_visible(False)
+    fig.suptitle(f"Misfit by trial depth, M{ev['mag']:.1f} {ev['time'].strftime('%Y-%m-%d %H:%M')} UTC\n"
+                 "mechanism found at each depth; orange = best, ° = Kagan angle to the best",
+                 fontsize=10.5, color=ink)
+    fig.savefig(os.path.join(outdir, "inversion_depth_misfit.png"), dpi=120, bbox_inches="tight")
+    plt.close(fig)
+
+
 def plot_resampling(unc, best_props, outdir, ev):
     """Bootstrap distributions of strike, dip, rake, depth and Mw, and the jackknife by station."""
     import matplotlib
@@ -1109,6 +1183,7 @@ def invert(ev, args, outdir, regional=False):
     # scalar moment from the median amplitude ratio of well-fitting traces: least squares
     # over all traces is pulled low by misfit (issue #2: Banda dMw -0.07 -> -0.02,
     # Peru -0.16 -> -0.11 vs USGS Mww)
+    m_raw = list(best["m"])                 # before amplitude scaling (depth_solutions Mw offset)
     if not regional:   # regional tests (CA, Greece): scaling pushed Mw 0.04-0.07 too high
         f, nr = amp_scale(best)
         if f is not None:
@@ -1153,7 +1228,8 @@ def invert(ev, args, outdir, regional=False):
                  gap=gap, band=band, model=model, mode="regional" if regional else "teleseismic",
                  runtime=time.time() - t_start, uncertainty=unc,
                  confidence="low" if reasons else "normal", low_reasons=reasons,
-                 depth_curve=[(r["depth"], r["vr"]) for r in results])
+                 depth_curve=[(r["depth"], r["vr"]) for r in results],
+                 depth_solutions=depth_solutions(results, best, m_raw, mw_best))
     progress("")
     plot_fits(ev, best, stations, win, outdir, band, bband if use_body else None)
     plot_resampling(unc, props, outdir, ev)
@@ -1646,6 +1722,10 @@ def main():
                            f"ΔMw {mine['Mw'] - s['Mw']:+.2f}")
                 detail("  Note: the data cannot tell which nodal plane is the actual fault;"
                        " use aftershocks or known faults.")
+                try:
+                    plot_depth_misfit(mine, [s for s in sols if s.get("depth") is not None], ev, outdir)
+                except Exception as e:
+                    say(f"  depth figure failed: {e}", "warn")
                 if "_sweep" in mine:
                     ctx, best = mine.pop("_sweep")
                     try:
@@ -1666,6 +1746,8 @@ def main():
         files.append(png)
     if mine:
         files.append("inversion_waveform_fits.png")
+        if os.path.isfile(os.path.join(outdir, "inversion_depth_misfit.png")):
+            files.append("inversion_depth_misfit.png")
         if os.path.isfile(os.path.join(outdir, "inversion_resampling.png")):
             files.append("inversion_resampling.png")
         if os.path.isfile(os.path.join(outdir, "inversion_band_sweep.png")):

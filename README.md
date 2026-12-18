@@ -498,6 +498,13 @@ Small quakes are too weak at teleseismic distances, so the inversion switches to
 The uncertainty numbers are lower limits: they show how well the data pin the mechanism down for
 the 1-D model, not how wrong the model is (Greece: ±14° reported, 25–30° from USGS/GFZ).
 
+**Misfit by depth.** `inversion_depth_misfit.png` plots the misfit (100 − VR) at each trial
+depth, with the mechanism found at that depth and its Kagan angle to the best. The depths that
+fit nearly as well are shaded, and the catalogue and published depths are marked. A mechanism
+that stays the same while the misfit changes means the depth is resolved separately from the
+mechanism. A mechanism that rotates with depth means the two trade off. The values are also
+saved as `depth_solutions` in inversion.json, and the figure is a page in the PDF report.
+
 **Station jackknife and bootstrap (both modes).** After the inversion, the stations are resampled
 with replacement (200 times by default, `--bootstrap N`, 0 = off), and the depth is searched again
 for each resample. The log then gives 90 % ranges for the mechanism (Kagan angle), strike, dip,

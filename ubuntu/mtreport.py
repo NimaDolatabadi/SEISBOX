@@ -156,7 +156,8 @@ def load_run(folder):
                     "t": t, "own": own, "refs": refs, "summary": summary,
                     "fits": os.path.join(folder, "inversion_waveform_fits.png"),
                     "sweep": os.path.join(folder, "inversion_band_sweep.png"),
-                    "resampling": os.path.join(folder, "inversion_resampling.png")}
+                    "resampling": os.path.join(folder, "inversion_resampling.png"),
+                    "depthfig": os.path.join(folder, "inversion_depth_misfit.png")}
     raise FileNotFoundError(f"no inversion.json or published.json in {folder}")
 
 
@@ -575,6 +576,8 @@ def build(runs, out, log=True, overview=None):
             label = f"event {i + 1}/{len(runs)}" if len(runs) > 1 else ""
             page_summary(pdf, r, label)
             page_fits(pdf, r, label)
+            page_fits(pdf, r, label, "depthfig", "Misfit by trial depth, with the mechanism found at "
+                      "each depth (issue #22)")
             page_fits(pdf, r, label, "resampling", "Station bootstrap and jackknife: how much the "
                       "result depends on which stations are used (issue #21)")
             page_fits(pdf, r, label, "sweep", "Frequency-band sweep: same records inverted in "
