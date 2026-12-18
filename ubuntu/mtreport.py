@@ -155,7 +155,8 @@ def load_run(folder):
             return {"folder": folder, "name": os.path.basename(folder), "layer": layer, "event": ev,
                     "t": t, "own": own, "refs": refs, "summary": summary,
                     "fits": os.path.join(folder, "inversion_waveform_fits.png"),
-                    "sweep": os.path.join(folder, "inversion_band_sweep.png")}
+                    "sweep": os.path.join(folder, "inversion_band_sweep.png"),
+                    "resampling": os.path.join(folder, "inversion_resampling.png")}
     raise FileNotFoundError(f"no inversion.json or published.json in {folder}")
 
 
@@ -377,7 +378,7 @@ def page_summary(pdf, r, page_label):
     h = top - bottom
     if own:
         u = own.get("uncertainty", {})
-        sp, jk = u.get("spread", {}), u.get("jackknife", {})
+        sp, jk, bs = u.get("spread", {}), u.get("jackknife", {}), u.get("bootstrap", {})
         q = own.get("vr", 0)
         qual = "good" if q >= 60 else ("fair" if q >= 40 else "poor")
         lines = [
@@ -397,6 +398,9 @@ def page_summary(pdf, r, page_label):
             ("mechanisms that fit", f"{sp['n']} within {sp['tol']:.1f} VR pts" if sp else "—"),
             ("jackknife median/max", f"{jk['median']:.0f}° / {jk['max']:.0f}°" if jk else "—"),
             ("most influential", jk.get("station", "—") if jk else "—"),
+            ("bootstrap mech. 90 %", f"±{bs['kagan90']:.0f}°  ({bs['n']} resamples)" if bs else "—"),
+            ("bootstrap depth/Mw", f"{bs['depth'][0]:.0f}-{bs['depth'][1]:.0f} km / "
+                                   f"{bs['Mw'][0]:.2f}-{bs['Mw'][1]:.2f}" if bs else "—"),
             ("confidence", own.get("confidence", "normal")),
         ]
         ty = top
@@ -571,6 +575,8 @@ def build(runs, out, log=True, overview=None):
             label = f"event {i + 1}/{len(runs)}" if len(runs) > 1 else ""
             page_summary(pdf, r, label)
             page_fits(pdf, r, label)
+            page_fits(pdf, r, label, "resampling", "Station bootstrap and jackknife: how much the "
+                      "result depends on which stations are used (issue #21)")
             page_fits(pdf, r, label, "sweep", "Frequency-band sweep: same records inverted in "
                       "several period bands (issue #20)")
             if log:

@@ -498,6 +498,16 @@ Small quakes are too weak at teleseismic distances, so the inversion switches to
 The uncertainty numbers are lower limits: they show how well the data pin the mechanism down for
 the 1-D model, not how wrong the model is (Greece: ±14° reported, 25–30° from USGS/GFZ).
 
+**Station jackknife and bootstrap (both modes).** After the inversion, the stations are resampled
+with replacement (200 times by default, `--bootstrap N`, 0 = off), and the depth is searched again
+for each resample. The log then gives 90 % ranges for the mechanism (Kagan angle), strike, dip,
+rake, depth and Mw, plus how often the best depth is chosen. The leave-one-station-out test also
+searches depth again, and reports for each station the change in mechanism, depth and Mw.
+Each station's normal equations are computed once per depth, so all of this takes seconds. The
+figure is `inversion_resampling.png`, also a page in the PDF report. These ranges show how much
+the result depends on which stations are used. They still do not include errors from the 1-D
+Earth model (issue #15).
+
 **Frequency-band sweep (`--band-sweep`).** After the inversion, the same records are inverted
 again in several period bands, each with its own depth search. The data and Green's functions are
 not downloaded again: they are stored raw and filtered for each band, so the sweep adds only

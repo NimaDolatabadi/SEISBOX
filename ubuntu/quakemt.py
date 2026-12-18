@@ -15,7 +15,7 @@ Layer 2  own fast inversion (--invert, ~2-5 min):
          waveforms at 10-30 s (M<4.5), 15-40 s, 20-50 s (M4.8+), Green's functions from
          Syngine ak135f_5s (continental crust), CAP-style per-station lags, pure
          double couple by grid search, uncertainty (mechanism spread + station
-         jackknife); VR 20-40 % is reported as low confidence, below 20 % refused.
+         jackknife and bootstrap); VR 20-40 % is reported as low confidence, below 20 % refused.
 
 Usage
   quakemt --time 2026-11-21T09:42:07 --lat -7.62 --lon 127.39 --depth 116 --mag 6.8
@@ -638,17 +638,193 @@ def dc_spread(best, units, tol=None):
             "kagan90": float(np.percentile(ang, 90))}
 
 
-def jackknife(best, data, g, win, units):
-    """Leave one station out, re-solve (same shift/lags, DC): Kagan angle to the full solution."""
-    stas = sorted({k for k, _ in best["keys"]})
-    out = []
-    for st in stas:
-        keys = [k for k in best["keys"] if k[0] != st]
-        if len(keys) < 4:
-            continue
-        sol = to_dc(lsq(keys, data, g, win, best["shift"], best["lags"]), units)
-        out.append((st, kagan_angle(sol["m"], best["m"])))
+def station_normals(sol, data, g, win):
+    """Per-station normal equations (GtG, Gtd, dtd) of one depth's weighted system, with that
+    depth's centroid shift and station lags (issue #21). Any station subset or resample is
+    then a weighted sum of these, so re-solving costs microseconds instead of a new inversion."""
+    out = {}
+    for key, c in sol["keys"]:
+        d, G, _ = build_system([(key, c)], data, g, win, sol["shift"], sol["lags"])
+        A = out.setdefault(key, [np.zeros((5, 5)), np.zeros(5), 0.0])
+        A[0] += G.T @ G
+        A[1] += G.T @ d
+        A[2] += float(d @ d)
     return out
+
+
+class DCGrid:
+    """Strike/dip/rake grid prepared for fast best-DC searches from normal equations."""
+    def __init__(self, units):
+        self.units = units
+        iu = np.triu_indices(5)
+        self.iu = iu
+        self.quad = units[:, iu[0]] * units[:, iu[1]] * np.where(iu[0] == iu[1], 1.0, 2.0)
+
+    def best(self, GtG, Gtd, dd):
+        num = self.units @ Gtd
+        den = self.quad @ GtG[self.iu]
+        vr = np.where(num > 0, num ** 2 / np.maximum(den, 1e-30) / dd, -np.inf)
+        i = int(np.argmax(vr))
+        return self.units[i] * num[i] / den[i], 100 * float(vr[i])
+
+
+def normal_solve(norms, weights, grid):
+    """Solve from weighted per-station normal equations -> (a, VR %) or None."""
+    GtG, Gtd, dd = np.zeros((5, 5)), np.zeros(5), 0.0
+    for st, w in weights.items():
+        if w and st in norms:
+            A = norms[st]
+            GtG += w * A[0]; Gtd += w * A[1]; dd += w * A[2]
+    if dd <= 0:
+        return None
+    if grid is not None:
+        return grid.best(GtG, Gtd, dd)
+    try:
+        a = np.linalg.solve(GtG, Gtd)
+    except np.linalg.LinAlgError:
+        a = np.linalg.lstsq(GtG, Gtd, rcond=None)[0]
+    return a, 100 * (1 - (dd - 2 * a @ Gtd + a @ GtG @ a) / dd)
+
+
+def a_to_m(a):
+    return [a[0], a[1], -a[0] - a[1], a[2], a[3], a[4]]
+
+
+def plane_near(props, ref):
+    """Of a solution's two nodal planes, the one closest to ref (strike, dip, rake)."""
+    def dist(p):
+        return (abs((p[0] - ref[0] + 180) % 360 - 180) + abs(p[1] - ref[1])
+                + abs((p[2] - ref[2] + 180) % 360 - 180))
+    return min(props["np1"], props["np2"], key=dist)
+
+
+def resample_stations(results, best, data, gcache, win, units, mw_best, nboot, seed=0):
+    """Station jackknife and bootstrap with depth search (issue #21). Each resample re-solves at
+    every trial depth (with that depth's shift and lags) and keeps the best-fitting depth."""
+    grid = DCGrid(units) if units is not None else None
+    norms = {r["depth"]: station_normals(r, data, gcache[r["depth"]], win) for r in results}
+    stas = sorted({k for k, _ in best["keys"]})
+
+    def fit(weights):
+        top = None
+        for dep, nm in norms.items():
+            r = normal_solve(nm, weights, grid)
+            if r and (top is None or r[1] > top[2]):
+                top = (dep, r[0], r[1])
+        return top
+
+    full = fit({s: 1.0 for s in stas})
+    # Mw offset: the reported Mw carries the amplitude scaling (teleseismic, issue #2)
+    mw_off = mw_best - mt_props(a_to_m(full[1]))["Mw"]
+    ref = mt_props(best["m"])["np1"]
+
+    def describe(top):
+        m = a_to_m(top[1])
+        pr = mt_props(m)
+        return {"depth": float(top[0]), "Mw": pr["Mw"] + mw_off, "kagan": float(kagan_angle(m, best["m"])),
+                "sdr": [float(x) for x in plane_near(pr, ref)]}
+
+    out = {}
+    jk = []
+    if len(stas) >= 4:
+        for st in stas:
+            top = fit({s: float(s != st) for s in stas})
+            if top:
+                dsc = describe(top)
+                jk.append({"station": st, "kagan": dsc["kagan"], "depth": dsc["depth"],
+                           "dMw": dsc["Mw"] - mw_best})
+    if jk:
+        worst = max(jk, key=lambda x: x["kagan"])
+        out["jackknife"] = {"median": float(np.median([j["kagan"] for j in jk])), "max": worst["kagan"],
+                            "station": worst["station"], "n": len(jk),
+                            "depth_moves": sum(j["depth"] != best["depth"] for j in jk),
+                            "stations": sorted(jk, key=lambda x: -x["kagan"])}
+    if nboot and len(stas) >= 4:
+        rng = np.random.default_rng(seed)
+        samp = []
+        for _ in range(nboot):
+            cnt = rng.multinomial(len(stas), np.full(len(stas), 1 / len(stas)))
+            top = fit({s: float(c) for s, c in zip(stas, cnt)})
+            if top:
+                samp.append(describe(top))
+        if samp:
+            def dev(i, wrap):
+                v = np.array([x["sdr"][i] - ref[i] for x in samp])
+                return (v + 180) % 360 - 180 if wrap else v
+            q = lambda v: [float(np.percentile(v, 5)), float(np.percentile(v, 95))]   # noqa: E731
+            dep = np.array([x["depth"] for x in samp])
+            ang = [x["kagan"] for x in samp]
+            out["bootstrap"] = {
+                "n": len(samp), "kagan50": float(np.percentile(ang, 50)), "kagan90": float(np.percentile(ang, 90)),
+                "strike": q(dev(0, True)), "dip": q(dev(1, False)), "rake": q(dev(2, True)),
+                "depth": q(dep), "depth_best_frac": float(np.mean(dep == best["depth"])),
+                "Mw": q([x["Mw"] for x in samp]),
+                "samples": [[x["depth"], round(x["Mw"], 3), round(x["kagan"], 1)] + [round(v, 1) for v in x["sdr"]]
+                            for x in samp]}
+    out["ref_sdr"] = [float(x) for x in ref]
+    return out
+
+
+def plot_resampling(unc, best_props, outdir, ev):
+    """Bootstrap distributions of strike, dip, rake, depth and Mw, and the jackknife by station."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    bs, jk = unc.get("bootstrap"), unc.get("jackknife")
+    if not bs:
+        return
+    blue, orange, ink, ink2 = "#257de0", "#f47230", "#191919", "#666666"
+    S = np.array(bs["samples"])               # depth, Mw, kagan, strike, dip, rake
+    ref = unc["ref_sdr"]
+    fig, axs = plt.subplots(2, 3, figsize=(11, 6.6), facecolor="white")
+    panels = [(3, "Strike (°)", ref[0], True), (4, "Dip (°)", ref[1], False), (5, "Rake (°)", ref[2], True),
+              (0, "Depth (km)", best_props["depth"], False), (1, "Mw", best_props["Mw"], False)]
+    for ax, (col, title, val, wrap) in zip(axs.ravel(), panels):
+        v = S[:, col]
+        if wrap:                                  # centre angles on the best value
+            v = val + ((v - val + 180) % 360 - 180)
+        if col == 0:                              # depth grid: one bar per trial depth
+            u, c = np.unique(v, return_counts=True)
+            w = 0.8 * (np.min(np.diff(u)) if len(u) > 1 else 4.0)
+            ax.bar(u, 100 * c / len(v), width=w, color=blue, edgecolor="white", linewidth=2)
+            if len(u) == 1:
+                ax.set_xlim(u[0] - 10, u[0] + 10)
+        elif col >= 3:                            # angles: bins of the grid step, centred on the best
+            st = 5.0 if "spread" in unc else 1.0
+            k0, k1 = np.floor((v.min() - val) / st + 0.5), np.floor((v.max() - val) / st + 0.5)
+            ax.hist(v, bins=val + st * (np.arange(k0, k1 + 2) - 0.5), color=blue, edgecolor="white",
+                    linewidth=1.5, weights=np.full(len(v), 100 / len(v)))
+        else:
+            ax.hist(v, bins=20, color=blue, edgecolor="white", linewidth=1.5,
+                    weights=np.full(len(v), 100 / len(v)))
+        ax.axvline(val, color=orange, lw=2)
+        ax.set_title(f"{title}, best {val:.2f}" if col == 1 else f"{title}, best {val:.0f}",
+                     fontsize=10, color=ink, loc="left")
+        ax.set_ylabel("% of resamples", fontsize=8, color=ink2)
+    ax = axs[1, 2]
+    if jk:
+        st = jk["stations"][:12][::-1]
+        y = np.arange(len(st))
+        ax.barh(y, [x["kagan"] for x in st], color=blue, height=0.7)
+        ax.set_yticks(y); ax.set_yticklabels([x["station"] for x in st], fontsize=7, color=ink2)
+        for yi, x in zip(y, st):
+            if x["depth"] != best_props["depth"]:
+                ax.text(x["kagan"], yi, f"  {x['depth']:.0f} km", va="center", fontsize=7, color=ink2)
+        ax.set_xlim(0, max(5.0, 1.15 * max(x["kagan"] for x in st)))
+        ax.set_title("Without one station: Kagan angle (°)", fontsize=10, color=ink, loc="left")
+    else:
+        ax.axis("off")
+    for ax in axs.ravel():
+        ax.tick_params(labelsize=8, colors=ink2)
+        ax.grid(axis="y" if ax is not axs[1, 2] else "x", color="#e0e0e0", lw=0.8); ax.set_axisbelow(True)
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+    fig.suptitle(f"Station bootstrap ({bs['n']} resamples) and jackknife, M{ev['mag']:.1f} "
+                 f"{ev['time'].strftime('%Y-%m-%d %H:%M')} UTC (orange line = best solution)",
+                 fontsize=11, color=ink)
+    fig.tight_layout()
+    fig.savefig(os.path.join(outdir, "inversion_resampling.png"), dpi=120, bbox_inches="tight")
+    plt.close(fig)
 
 
 def best_lags(keys, data, g, win, sol, maxlag):
@@ -952,17 +1128,13 @@ def invert(ev, args, outdir, regional=False):
                            f"catalogue M{ev['mag']:.1f}); data do not constrain the mechanism")
     near = [r["depth"] for r in results if r["vr"] >= best["vr"] - 2.0]   # depths fitting ~as well
     unc = {}
+    progress("uncertainty: station jackknife + bootstrap…")
     if use_dc:
-        progress("uncertainty: mechanism spread + station jackknife…")
         unc["spread"] = dc_spread(best, units)
-        jk = jackknife(best, data, gcache[best["depth"]], win, units)
-        if jk:
-            ang = [a for _, a in jk]
-            worst = max(jk, key=lambda x: x[1])
-            unc["jackknife"] = {"median": float(np.median(ang)), "max": float(worst[1]), "station": worst[0],
-                                "n": len(jk)}
-        for k, a in sorted(jk, key=lambda x: -x[1])[:5]:
-            detail(f"    without {k:12s}: mechanism changes by {a:3.0f}°")
+    unc.update(resample_stations(results, best, data, gcache, win, units, mw_best, args.bootstrap))
+    for j in unc.get("jackknife", {}).get("stations", [])[:5]:
+        detail(f"    without {j['station']:12s}: mechanism changes by {j['kagan']:3.0f}°, depth "
+               f"{j['depth']:.0f} km, ΔMw {j['dMw']:+.2f}")
     reasons = []
     if regional:
         if best["vr"] < REG_VR_OK:
@@ -984,6 +1156,7 @@ def invert(ev, args, outdir, regional=False):
                  depth_curve=[(r["depth"], r["vr"]) for r in results])
     progress("")
     plot_fits(ev, best, stations, win, outdir, band, bband if use_body else None)
+    plot_resampling(unc, props, outdir, ev)
     if args.band_sweep:
         ctx = dict(ev=ev, stations=stations, win=win, raw_data=raw_data, graw=graw, band=band,
                    bband=bband, use_body=use_body, body_only=body_only, stf=stf, shifts=shifts,
@@ -1370,6 +1543,8 @@ def main():
     p.add_argument("--name", default="", help="folder name under $SEISBOX_PROJECTS/mt "
                    "(default: date_time_magnitude_region)")
     p.add_argument("--outdir", default="", help="full output folder path (overrides --name)")
+    p.add_argument("--bootstrap", type=int, default=200, metavar="N",
+                   help="station bootstrap resamples for the uncertainty (default 200, 0 = off)")
     p.add_argument("--band-sweep", nargs="?", const="auto", default="", metavar="BANDS",
                    help="after the inversion, re-invert in several period bands to test stability "
                    "(default bands for the mode, or e.g. 10-30,15-40,20-50)")
@@ -1447,10 +1622,21 @@ def main():
                     print(f"  mechanism uncertainty: ±{sp['kagan90']:.0f}° (90 % of mechanisms within "
                           f"{sp['tol']:.0f} VR points of the best; median {sp['kagan50']:.0f}°)")
                     detail(f"  {sp['n']} grid mechanisms fit within {sp['tol']:.1f} VR points")
+                if "bootstrap" in u:
+                    bs = u["bootstrap"]
+                    ref = u["ref_sdr"]
+                    rng = lambda v, q: f"{v:.0f}° ({q[0]:+.0f}/{q[1]:+.0f})"   # noqa: E731
+                    print(f"  station bootstrap ({bs['n']}×): mechanism ±{bs['kagan90']:.0f}° (90 %), "
+                          f"strike {rng(ref[0], bs['strike'])} dip {rng(ref[1], bs['dip'])} "
+                          f"rake {rng(ref[2], bs['rake'])}")
+                    print(f"    depth {bs['depth'][0]:.0f}-{bs['depth'][1]:.0f} km (best depth in "
+                          f"{100 * bs['depth_best_frac']:.0f} % of resamples), Mw {bs['Mw'][0]:.2f}-{bs['Mw'][1]:.2f}")
                 if "jackknife" in u:
                     jk = u["jackknife"]
                     print(f"  leave-one-station-out: median {jk['median']:.0f}°, max {jk['max']:.0f}° "
-                          f"(without {jk['station']})")
+                          f"(without {jk['station']})"
+                          + (f"; depth changes without {jk['depth_moves']} of {jk['n']} stations"
+                             if jk.get("depth_moves") else ""))
                 if mine.get("confidence") == "low":
                     say("  LOW CONFIDENCE: " + "; ".join(mine["low_reasons"])
                         + ". Treat as an estimate, not a definitive mechanism.", "warn")
@@ -1480,6 +1666,8 @@ def main():
         files.append(png)
     if mine:
         files.append("inversion_waveform_fits.png")
+        if os.path.isfile(os.path.join(outdir, "inversion_resampling.png")):
+            files.append("inversion_resampling.png")
         if os.path.isfile(os.path.join(outdir, "inversion_band_sweep.png")):
             files.append("inversion_band_sweep.png")
     with open(os.path.join(outdir, f"{layer}.json"), "w") as f:
