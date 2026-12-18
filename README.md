@@ -404,6 +404,9 @@ mt/
     ├── published.json
     ├── inversion_mechanism.png                 ← F: own solution (red) next to USGS/GFZ (blue)
     ├── inversion_waveform_fits.png             ← F: data (black) vs synthetics (red), per station
+    ├── inversion_depth_misfit.png              ← F: misfit by trial depth, mechanism at each depth
+    ├── inversion_resampling.png                ← F: station bootstrap + jackknife distributions
+    ├── inversion_band_sweep.png                ← F with --band-sweep: solution per period band
     ├── inversion_summary.txt                   ← F: full log: stations, depth search, fit, Kagan angles
     ├── inversion_report.pdf                    ← F: PDF report (see "PDF reports" below)
     └── inversion.json
@@ -415,8 +418,9 @@ folder name.
 **PDF reports (`mtreport`).** Every own inversion also writes `inversion_report.pdf` (turn it off with
 `quakemt --no-report`). Page 1 has the beachballs, a source-parameter table, the comparison with each
 published solution (Kagan angle, ΔMw, Δdepth, closest nodal planes, verdict, and whether the difference
-is inside the inversion's own 90 % uncertainty), P/T/B axes on a stereonet, fit quality and the
-VR-by-depth curve. Then the waveform fits and the full log. To compare several runs in one PDF:
+is inside the inversion's own 90 % uncertainty), P/T/B axes on a stereonet, fit quality (including
+the bootstrap ranges) and the VR-by-depth curve. Then come the waveform fits, the misfit-by-depth
+figure, the bootstrap/jackknife figure, the band sweep (if run) and the full log. To compare several runs in one PDF:
 
 ```bash
 mtreport /sdcard/termux/projects/mt/<folder>          # redo one folder's report
@@ -466,7 +470,8 @@ GFZ GEOFON moment tensor. They usually appear 20–60 min after an M5+ quake.
    the well-fitting traces, which is less biased low than the least-squares fit over all traces.
    It reports Mw, M0, both nodal planes, P/T/B axes, fault type, double-couple / CLVD %, centroid
    depth (with the range that fits nearly as well), variance reduction (VR), azimuthal gap, and the
-   **Kagan angle** (difference) to each published solution.
+   **Kagan angle** (difference) to each published solution. Uncertainty comes from a station
+   bootstrap and jackknife (see "Checking a solution" below).
 6. **Refuses** instead of guessing when VR < 35 %, when Mw is more than 1 unit off the catalogue,
    or when too few records have clear signal. It also warns if a bigger quake in the 3 h before may be
    masking the event.
@@ -498,6 +503,30 @@ Small quakes are too weak at teleseismic distances, so the inversion switches to
 The uncertainty numbers are lower limits: they show how well the data pin the mechanism down for
 the 1-D model, not how wrong the model is (Greece: ±14° reported, 25–30° from USGS/GFZ).
 
+Validation on recent quakes (teleseismic mode):
+
+| Quake | Stations | SEISBOX result | Published | Difference |
+|---|---|---|---|---|
+| M6.8 Banda Sea, 21 Nov 2026, 116 km | 30 stations (139 traces, 55 body-wave), gap 34° | Mw 6.74, thrust, **116 km**, VR 57 % | USGS Mww 6.81, 128°/25°/98° (other plane 299°/65°/86°), 100 km · Mwc 103 km · Mwb 129 km · GFZ 6.79, 129 km | Kagan **1–3°**, ΔMw −0.02 to −0.07 |
+| M6.7 Peru, 21 Nov 2026, 108 km | 29 stations (139 traces, 57 body-wave), gap 47° | Mw 6.66, strike-slip, **128 km**, VR 46 % | USGS Mww 6.73, 21°/82°/−4°, 130 km · Mwb 126 km · GFZ 6.68, 115 km | Kagan **7–11°**, ΔMw −0.01 (GFZ) to −0.07 (USGS) |
+| M5.9 Peru (San Juan), 18 Nov 2026, 22 km | body waves only | Mw 5.84, 12 km, VR 71 % | USGS Mww 5.9 · GFZ | Kagan **1° (GFZ), 6° (USGS)**, ΔMw +0.02 / −0.04 |
+| M5.4 Colombia, 3 Nov 2026, 10 km | body waves only | Mw 5.39, 10 km, VR 65 % | USGS Mww 5.4 · GFZ (USGS and GFZ differ by 21°) | Kagan **9° (GFZ)**, 30° (USGS), ΔMw +0.09 / +0.02 |
+| M5.5 Guatemala, 10 Nov 2026, 60 km | body waves only | Mw 5.60, 30 km, VR 59 % | USGS Mww 5.5 · GFZ | Kagan 18–21°, ΔMw +0.03 / +0.07 |
+| M5.9 Yanglong China · M5.7 off Japan | — | **refused**, correctly | GFZ / USGS | Came 63 and 78 min after an M6.8 and an M6.4 whose waves still dominated the records at 12–100 s. The tool names the masking quake. |
+
+Before body waves and the source time function, the same Banda Sea quake gave 136 km depth with a flat
+misfit curve, and all M5.4–5.9 quakes were refused (or, worse, a 61–81° wrong "poor" result).
+
+**Checking a solution.** Three checks show how far an inversion can be trusted. The first two run
+on every inversion; the band sweep runs only with `--band-sweep`. Example results:
+
+| Check | M6.8 Banda Sea (teleseismic) | M4.7 Güvercinlik (regional) |
+|---|---|---|
+| misfit by depth | clear minimum at 129 km; same mechanism at all depths (1–3°) | flat 6–14 km; same mechanism 6–18 km, 15° off at 2 km |
+| station bootstrap (90 %) | ±4°, depth 129 km in 100 %, Mw 6.74–6.79 | ±11°, depth 6–14 km, Mw 4.46–4.57 |
+| leave-one-station-out | max 1° | max 4° |
+| band sweep | **stable**: within 14°, Mw 6.65–6.77 | **band-dependent**: 8–30 s fits poorly (VR 24–27 %) and is 47–84° off; 20–60 s within 23° |
+
 **Misfit by depth.** `inversion_depth_misfit.png` plots the misfit (100 − VR) at each trial
 depth, with the mechanism found at that depth and its Kagan angle to the best. The depths that
 fit nearly as well are shaded, and the catalogue and published depths are marked. A mechanism
@@ -525,20 +554,6 @@ strike/dip/rake and the Kagan angle to the main solution. It then marks the resu
 (all bands within 25° and 0.2 Mw) or **band-dependent**. The figure `inversion_band_sweep.png`
 is also a page in the PDF report. A band-dependent result usually means the 1-D model or noise
 controls the shorter periods. Trust the longer-period answer more in that case.
-
-Validation on recent quakes (teleseismic mode):
-
-| Quake | Stations | SEISBOX result | Published | Difference |
-|---|---|---|---|---|
-| M6.8 Banda Sea, 21 Nov 2026, 116 km | 30 stations (139 traces, 55 body-wave), gap 34° | Mw 6.74, thrust, **116 km**, VR 57 % | USGS Mww 6.81, 128°/25°/98° (other plane 299°/65°/86°), 100 km · Mwc 103 km · Mwb 129 km · GFZ 6.79, 129 km | Kagan **1–3°**, ΔMw −0.02 to −0.07 |
-| M6.7 Peru, 21 Nov 2026, 108 km | 29 stations (139 traces, 57 body-wave), gap 47° | Mw 6.66, strike-slip, **128 km**, VR 46 % | USGS Mww 6.73, 21°/82°/−4°, 130 km · Mwb 126 km · GFZ 6.68, 115 km | Kagan **7–11°**, ΔMw −0.01 (GFZ) to −0.07 (USGS) |
-| M5.9 Peru (San Juan), 18 Nov 2026, 22 km | body waves only | Mw 5.84, 12 km, VR 71 % | USGS Mww 5.9 · GFZ | Kagan **1° (GFZ), 6° (USGS)**, ΔMw +0.02 / −0.04 |
-| M5.4 Colombia, 3 Nov 2026, 10 km | body waves only | Mw 5.39, 10 km, VR 65 % | USGS Mww 5.4 · GFZ (USGS and GFZ differ by 21°) | Kagan **9° (GFZ)**, 30° (USGS), ΔMw +0.09 / +0.02 |
-| M5.5 Guatemala, 10 Nov 2026, 60 km | body waves only | Mw 5.60, 30 km, VR 59 % | USGS Mww 5.5 · GFZ | Kagan 18–21°, ΔMw +0.03 / +0.07 |
-| M5.9 Yanglong China · M5.7 off Japan | — | **refused**, correctly | GFZ / USGS | Came 63 and 78 min after an M6.8 and an M6.4 whose waves still dominated the records at 12–100 s. The tool names the masking quake. |
-
-Before body waves and the source time function, the same Banda Sea quake gave 136 km depth with a flat
-misfit curve, and all M5.4–5.9 quakes were refused (or, worse, a 61–81° wrong "poor" result).
 
 **Limits.**
 - Teleseismic mode works from about **M5.4** (body waves only below M6). Regional mode reaches
